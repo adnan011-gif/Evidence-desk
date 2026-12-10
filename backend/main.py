@@ -17,9 +17,11 @@ from pydantic import BaseModel, Field  # noqa: E402
 try:
     from .config import CONFIG, get_env_status, get_pinecone_index_name
     from .ingest import ProviderError, ingest_document
+    from .query import query_documents
 except ImportError:  # When Vercel executes from backend/ with entrypoint main:app
     from config import CONFIG, get_env_status, get_pinecone_index_name
     from ingest import ProviderError, ingest_document
+    from query import query_documents
 
 load_dotenv()
 
@@ -38,6 +40,13 @@ class IngestRequest(BaseModel):
     text: str = Field(..., description="Raw document text or markdown.")
     source: str = Field(default="pasted", description="'pasted' or uploaded filename.")
     title: str = Field(default="", description="Optional document title.")
+    session_id: str = Field(..., description="Browser-generated UUID isolating visitor data.")
+
+
+class QueryRequest(BaseModel):
+    """Request payload for grounded question answering."""
+
+    question: str = Field(..., description="User question to answer from session documents.")
     session_id: str = Field(..., description="Browser-generated UUID isolating visitor data.")
 
 
@@ -103,6 +112,7 @@ def health_check() -> dict:
             "rerank_model": CONFIG.rerank_model,
             "rerank_top_n": CONFIG.rerank_top_n,
             "min_score": CONFIG.min_score,
+            "min_score_calibrated": CONFIG.min_score_calibrated,
             "llm_model": CONFIG.llm_model,
             "llm_thinking_level": CONFIG.llm_thinking_level,
             "max_answer_tokens": CONFIG.max_answer_tokens,
@@ -165,5 +175,40 @@ def ingest_endpoint(payload: IngestRequest, request: Request) -> dict:
         "token_count": result.token_count,
         "visibility_confirmed": result.visibility_confirmed,
         "timings": result.timings,
+        "request_id": request_id,
+    }
+
+
+@app.post("/api/query")
+def query_endpoint(payload: QueryRequest, request: Request) -> dict:
+    """Retrieve, MMR-diversify, rerank, gate, and answer with validated citations."""
+    session_id = _validate_uuid(payload.session_id, "session_id")
+
+    if not payload.question or not payload.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+
+    if len(payload.question) > CONFIG.max_question_chars:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Question exceeds maximum length of {CONFIG.max_question_chars:,} characters.",
+        )
+
+    result = query_documents(question=payload.question, session_id=session_id)
+    request_id = getattr(request.state, "request_id", "unknown")
+    logger.info(
+        "request_id=%s stage=query answered=%s reason=%s fetched=%s before_rerank=%s after_rerank=%s cited=%s top_score=%s timings=%s token_usage=%s",
+        request_id,
+        result["answered"],
+        result["reason"],
+        result["candidate_order"]["pinecone_fetched"],
+        len(result["candidate_order"]["before_rerank"]),
+        len(result["candidate_order"]["after_rerank"]),
+        len(result["cited_sources"]),
+        result["gate"]["top_rerank_score"],
+        result["timings"],
+        result["token_usage"],
+    )
+    return {
+        **result,
         "request_id": request_id,
     }

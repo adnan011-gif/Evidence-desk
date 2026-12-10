@@ -40,8 +40,9 @@ class PipelineConfig:
     # Reranking (Cohere)
     rerank_model: str = "rerank-v5.0-fast"
     rerank_top_n: int = 4
-    # Initial threshold for the no-answer gate; calibrated during evaluation.
+    # Provisional threshold for the no-answer gate (UNCALIBRATED; calibrated in Step 5).
     min_score: float = 0.25
+    min_score_calibrated: bool = False
 
     # Generation (Google Gemini via google-genai)
     llm_model: str = "gemini-3.5-flash-lite"
@@ -50,6 +51,14 @@ class PipelineConfig:
     max_answer_tokens: int = 800
     # Includes internal thinking tokens plus visible candidate tokens.
     max_output_tokens: int = 1500
+    max_question_chars: int = 4_000
+
+    # Pricing rates (USD per 1M tokens, verified 2026-12-10)
+    pricing_verified_date: str = "2026-12-10"
+    cohere_embed_pro_per_1m_usd: float = 0.12
+    cohere_rerank_fast_per_1m_usd: float = 0.02
+    gemini_flash_lite_input_per_1m_usd: float = 0.30
+    gemini_flash_lite_output_per_1m_usd: float = 2.50
 
 
 CONFIG = PipelineConfig()
