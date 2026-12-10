@@ -9,8 +9,13 @@ class PipelineConfig:
     """Fixed pipeline parameters shared across ingestion, retrieval, and generation."""
 
     # Vector DB (Qdrant Cloud)
-    qdrant_collection: str = "evidence_desk"
+    qdrant_collection: str = "evidence_chunks"
     vector_distance: str = "cosine"
+
+    # Ingestion limits & batching
+    max_input_chars: int = 200_000
+    embed_batch_size: int = 96
+    qdrant_upsert_batch_size: int = 64
 
     # Embeddings (Cohere)
     embedding_model: str = "embed-v5.0-pro"
@@ -29,7 +34,7 @@ class PipelineConfig:
     # Reranking (Cohere)
     rerank_model: str = "rerank-v5.0-fast"
     rerank_top_n: int = 4
-    # Initial threshold for the no-answer gate; calibrated in Step 5 evaluation.
+    # Initial threshold for the no-answer gate; calibrated during evaluation.
     min_score: float = 0.25
 
     # Generation (Groq)

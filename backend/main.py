@@ -1,16 +1,25 @@
 """FastAPI entrypoint for Evidence Desk."""
 
 import logging
+import os
 import time
 import uuid
 
-from dotenv import load_dotenv
-from fastapi import FastAPI, Request
+# Configure writable tiktoken cache before importing chunker/ingest modules.
+os.environ.setdefault("TIKTOKEN_CACHE_DIR", "/tmp/tiktoken_cache")
+os.makedirs(os.environ["TIKTOKEN_CACHE_DIR"], exist_ok=True)
+
+from dotenv import load_dotenv  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
 
 try:
     from .config import CONFIG, get_env_status
+    from .ingest import ProviderError, ingest_document
 except ImportError:  # When Vercel executes from backend/ with entrypoint main:app
     from config import CONFIG, get_env_status
+    from ingest import ProviderError, ingest_document
 
 load_dotenv()
 
@@ -21,6 +30,15 @@ logging.basicConfig(
 logger = logging.getLogger("evidence_desk")
 
 app = FastAPI(title="Evidence Desk API", version="0.1.0")
+
+
+class IngestRequest(BaseModel):
+    """Request payload for document ingestion."""
+
+    text: str = Field(..., description="Raw document text or markdown.")
+    source: str = Field(default="pasted", description="'pasted' or uploaded filename.")
+    title: str = Field(default="", description="Optional document title.")
+    session_id: str = Field(..., description="Browser-generated UUID isolating visitor data.")
 
 
 @app.middleware("http")
@@ -41,6 +59,27 @@ async def request_logging_middleware(request: Request, call_next):
         elapsed_ms,
     )
     return response
+
+
+@app.exception_handler(ProviderError)
+async def provider_error_handler(request: Request, exc: ProviderError):
+    """Return structured provider error responses without leaking secrets or stack traces."""
+    request_id = getattr(request.state, "request_id", "unknown")
+    logger.warning(
+        "request_id=%s provider=%s status=%s message=%s",
+        request_id,
+        exc.provider,
+        exc.status_code,
+        exc.message,
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "detail": exc.message,
+            "provider": exc.provider,
+            "request_id": request_id,
+        },
+    )
 
 
 @app.get("/api/health")
@@ -66,4 +105,59 @@ def health_check() -> dict:
             "max_completion_tokens": CONFIG.max_completion_tokens,
         },
         "env_configured": get_env_status(),
+    }
+
+
+def _validate_uuid(value: str, field_name: str) -> str:
+    try:
+        return str(uuid.UUID(value.strip()))
+    except (ValueError, AttributeError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field_name} must be a valid UUID.",
+        ) from exc
+
+
+@app.post("/api/ingest")
+def ingest_endpoint(payload: IngestRequest, request: Request) -> dict:
+    """Chunk, embed, and upsert a document scoped to session_id."""
+    session_id = _validate_uuid(payload.session_id, "session_id")
+
+    if not payload.text or not payload.text.strip():
+        raise HTTPException(status_code=400, detail="Document text cannot be empty.")
+
+    if len(payload.text) > CONFIG.max_input_chars:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Document exceeds maximum length of {CONFIG.max_input_chars:,} characters.",
+        )
+
+    try:
+        result = ingest_document(
+            text=payload.text,
+            source=payload.source,
+            title=payload.title,
+            session_id=session_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    request_id = getattr(request.state, "request_id", "unknown")
+    logger.info(
+        "request_id=%s stage=ingest doc_id=%s chunk_count=%s token_count=%s timings=%s",
+        request_id,
+        result.doc_id[:12],
+        result.chunk_count,
+        result.token_count,
+        result.timings,
+    )
+
+    return {
+        "doc_id": result.doc_id,
+        "title": result.title,
+        "source": result.source,
+        "chunk_count": result.chunk_count,
+        "token_count": result.token_count,
+        "timings": result.timings,
+        "request_id": request_id,
     }
