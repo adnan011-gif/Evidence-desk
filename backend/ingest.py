@@ -85,6 +85,7 @@ def ensure_collection(client: QdrantClient) -> None:
                     collection_name=collection,
                     field_name=field_name,
                     field_schema=models.PayloadSchemaType.KEYWORD,
+                    wait=True,
                 )
     except UnexpectedResponse as exc:
         status = 429 if exc.status_code == 429 else 502

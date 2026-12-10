@@ -75,16 +75,24 @@ def _split_into_sections(text: str) -> list[tuple[str, str]]:
     sections: list[tuple[str, list[str]]] = []
     current_section = "Body"
     current_lines: list[str] = []
+    has_body = False
+
+    def flush_or_carry() -> list[str]:
+        if has_body:
+            sections.append((current_section, current_lines))
+            return []
+        # Carry heading-only prelude into the next section so we don't emit empty heading chunks.
+        return [ln for ln in current_lines if ln.strip()]
 
     i = 0
     while i < len(lines):
         line = lines[i]
         atx_match = _ATX_HEADING_RE.match(line)
         if atx_match:
-            if any(ln.strip() for ln in current_lines):
-                sections.append((current_section, current_lines))
+            carried = flush_or_carry()
             current_section = atx_match.group(2).strip() or "Body"
-            current_lines = [line]
+            current_lines = carried + [line]
+            has_body = False
             i += 1
             continue
 
@@ -94,13 +102,15 @@ def _split_into_sections(text: str) -> list[tuple[str, str]]:
             and not line.lstrip().startswith(("-", "*", ">", "|", "`"))
             and _SETEXT_UNDERLINE_RE.match(lines[i + 1])
         ):
-            if any(ln.strip() for ln in current_lines):
-                sections.append((current_section, current_lines))
+            carried = flush_or_carry()
             current_section = line.strip()
-            current_lines = [line, lines[i + 1]]
+            current_lines = carried + [line, lines[i + 1]]
+            has_body = False
             i += 2
             continue
 
+        if line.strip():
+            has_body = True
         current_lines.append(line)
         i += 1
 

@@ -49,6 +49,20 @@ def test_sections_preserve_nearest_heading_and_default_body():
     assert all(c.session_id == SESSION_ID for c in chunks)
 
 
+def test_consecutive_headings_do_not_emit_empty_heading_chunks():
+    doc = "# Master Title\n\n## Section One\nActual paragraph under section one."
+    _, _, chunks = chunk_document(
+        text=doc,
+        source="doc.md",
+        title="Master",
+        session_id=SESSION_ID,
+    )
+    assert len(chunks) == 1
+    assert chunks[0].section == "Section One"
+    assert "# Master Title" in chunks[0].text
+    assert "Actual paragraph" in chunks[0].text
+
+
 def test_positions_and_overlap_across_long_section():
     # Generate > 1,500 tokens of distinct numbered sentences under one section.
     sentences = [
