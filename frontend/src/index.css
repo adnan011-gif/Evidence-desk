@@ -256,7 +256,13 @@ body {
 .query-form {
   display: flex;
   gap: 0.6rem;
-  align-items: stretch;
+  align-items: flex-end;
+}
+
+.question-textarea {
+  resize: vertical;
+  min-height: 4.5rem;
+  line-height: 1.45;
 }
 
 @media (max-width: 560px) {

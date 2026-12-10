@@ -458,19 +458,27 @@ export default function App() {
             )}
 
             <form className="query-form" onSubmit={handleQuerySubmit}>
-              <input
+              <textarea
                 id="question-input"
-                type="text"
-                className="input"
+                rows={3}
+                className="input question-textarea"
                 aria-label="Ask a question about your indexed document"
                 placeholder={
                   hasIndexedDocs
-                    ? "Ask a specific question grounded in the document..."
+                    ? "Ask a specific question grounded in the document... (Enter to submit, Shift+Enter for new line)"
                     : "Index a document first..."
                 }
                 value={question}
                 disabled={isBusy}
                 onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    if (!isBusy && hasIndexedDocs && question.trim()) {
+                      runQuery(question);
+                    }
+                  }
+                }}
               />
               <button
                 type="submit"
@@ -540,7 +548,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="banner banner-warn" role="status">
-                    <span className="banner-title">No grounded answer ({queryResult.reason})</span>
+                    <span className="banner-title">No answer found in your document</span>
                     {queryResult.answer}
                   </div>
                 )}
