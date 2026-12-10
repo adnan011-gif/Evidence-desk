@@ -1,4 +1,4 @@
-"""Ingestion pipeline: Cohere embeddings and Qdrant Cloud batched upsert."""
+"""Ingestion pipeline: Cohere embeddings and Pinecone serverless batched upsert."""
 
 from dataclasses import dataclass
 import os
@@ -6,15 +6,15 @@ import time
 
 import cohere
 from cohere.core.api_error import ApiError as CohereApiError
-from qdrant_client import QdrantClient, models
-from qdrant_client.http.exceptions import UnexpectedResponse
+from pinecone import Pinecone
+from pinecone.exceptions import PineconeApiException, PineconeException
 
 try:
     from .chunker import Chunk, chunk_document
-    from .config import CONFIG
+    from .config import CONFIG, get_pinecone_index_name
 except ImportError:
     from chunker import Chunk, chunk_document
-    from config import CONFIG
+    from config import CONFIG, get_pinecone_index_name
 
 
 class ProviderError(Exception):
@@ -36,6 +36,7 @@ class IngestResult:
     source: str
     chunk_count: int
     token_count: int
+    visibility_confirmed: bool
     timings: dict[str, float]
 
 
@@ -55,50 +56,70 @@ def get_cohere_client() -> cohere.ClientV2:
     return cohere.ClientV2(api_key=_require_env("COHERE_API_KEY"))
 
 
-def get_qdrant_client() -> QdrantClient:
-    """Create a Qdrant Cloud client using server-side credentials."""
-    return QdrantClient(
-        url=_require_env("QDRANT_URL"),
-        api_key=_require_env("QDRANT_API_KEY"),
-        timeout=30.0,
-    )
+def get_pinecone_client() -> Pinecone:
+    """Create a Pinecone client using the server-side API key."""
+    return Pinecone(api_key=_require_env("PINECONE_API_KEY"))
 
 
-def ensure_collection(client: QdrantClient) -> None:
-    """Create the Qdrant collection and required keyword payload indexes if missing."""
-    collection = CONFIG.qdrant_collection
+def ensure_index(pc: Pinecone, index_name: str | None = None):
+    """Create the Pinecone serverless index if missing, wait until ready, and return Index client."""
+    target_name = index_name or get_pinecone_index_name()
+    timeout_s = CONFIG.pinecone_index_ready_timeout_s
+
     try:
-        if not client.collection_exists(collection):
-            client.create_collection(
-                collection_name=collection,
-                vectors_config=models.VectorParams(
-                    size=CONFIG.embedding_dimensions,
-                    distance=models.Distance.COSINE,
-                ),
+        if not pc.indexes.exists(target_name):
+            pc.indexes.create(
+                name=target_name,
+                schema={
+                    "fields": {
+                        "_values": {
+                            "type": "dense_vector",
+                            "dimension": CONFIG.embedding_dimensions,
+                            "metric": CONFIG.vector_metric,
+                        }
+                    }
+                },
+                deployment={
+                    "deployment_type": "managed",
+                    "cloud": CONFIG.pinecone_cloud,
+                    "region": CONFIG.pinecone_region,
+                },
+                timeout=timeout_s,
             )
 
-        info = client.get_collection(collection)
-        existing_schema = info.payload_schema or {}
-        for field_name in ("session_id", "doc_id"):
-            if field_name not in existing_schema:
-                client.create_payload_index(
-                    collection_name=collection,
-                    field_name=field_name,
-                    field_schema=models.PayloadSchemaType.KEYWORD,
-                    wait=True,
+        deadline = time.monotonic() + timeout_s
+        desc = pc.indexes.describe(target_name)
+        while not (desc.status and desc.status.ready and desc.host):
+            if time.monotonic() >= deadline:
+                raise ProviderError(
+                    status_code=504,
+                    provider="pinecone",
+                    message=f"Pinecone index '{target_name}' did not become ready within {timeout_s}s.",
                 )
-    except UnexpectedResponse as exc:
+            time.sleep(1.0)
+            desc = pc.indexes.describe(target_name)
+
+        return pc.index(name=target_name, host=desc.host)
+    except ProviderError:
+        raise
+    except PineconeApiException as exc:
         status = 429 if exc.status_code == 429 else 502
         raise ProviderError(
             status_code=status,
-            provider="qdrant",
-            message=f"Qdrant collection setup failed (HTTP {exc.status_code}).",
+            provider="pinecone",
+            message=f"Pinecone index setup failed (HTTP {exc.status_code}).",
+        ) from exc
+    except PineconeException as exc:
+        raise ProviderError(
+            status_code=502,
+            provider="pinecone",
+            message="Pinecone index setup failed.",
         ) from exc
     except Exception as exc:
         raise ProviderError(
             status_code=502,
-            provider="qdrant",
-            message="Unable to connect to Qdrant Cloud.",
+            provider="pinecone",
+            message="Unable to connect to Pinecone.",
         ) from exc
 
 
@@ -151,17 +172,16 @@ def embed_chunks(co: cohere.ClientV2, chunks: list[Chunk]) -> list[list[float]]:
 
 
 def upsert_chunks(
-    client: QdrantClient,
+    index,
     chunks: list[Chunk],
     vectors: list[list[float]],
 ) -> None:
-    """Upsert embedded chunks into Qdrant in batches using deterministic point IDs."""
-    ensure_collection(client)
-    points = [
-        models.PointStruct(
-            id=chunk.point_id,
-            vector=vector,
-            payload={
+    """Upsert embedded chunks into a single Pinecone namespace in batches."""
+    records = [
+        {
+            "id": chunk.point_id,
+            "values": vector,
+            "metadata": {
                 "source": chunk.source,
                 "title": chunk.title,
                 "section": chunk.section,
@@ -170,32 +190,104 @@ def upsert_chunks(
                 "doc_id": chunk.doc_id,
                 "session_id": chunk.session_id,
             },
-        )
+        }
         for chunk, vector in zip(chunks, vectors)
     ]
 
-    batch_size = CONFIG.qdrant_upsert_batch_size
-    for start in range(0, len(points), batch_size):
-        batch = points[start : start + batch_size]
+    batch_size = CONFIG.pinecone_upsert_batch_size
+    for start in range(0, len(records), batch_size):
+        batch = records[start : start + batch_size]
         try:
-            client.upsert(
-                collection_name=CONFIG.qdrant_collection,
-                points=batch,
-                wait=True,
+            index.upsert(
+                vectors=batch,
+                namespace=CONFIG.pinecone_namespace,
+                show_progress=False,
             )
-        except UnexpectedResponse as exc:
+        except PineconeApiException as exc:
             status = 429 if exc.status_code == 429 else 502
             raise ProviderError(
                 status_code=status,
-                provider="qdrant",
-                message=f"Qdrant upsert failed (HTTP {exc.status_code}).",
+                provider="pinecone",
+                message=f"Pinecone upsert failed (HTTP {exc.status_code}).",
+            ) from exc
+        except PineconeException as exc:
+            raise ProviderError(
+                status_code=502,
+                provider="pinecone",
+                message="Pinecone upsert failed.",
             ) from exc
         except Exception as exc:
             raise ProviderError(
                 status_code=502,
-                provider="qdrant",
-                message="Qdrant upsert failed due to a connection error.",
+                provider="pinecone",
+                message="Pinecone upsert failed due to a connection error.",
             ) from exc
+
+
+def wait_for_visibility(
+    index,
+    chunks: list[Chunk],
+    vectors: list[list[float]],
+    session_id: str,
+    doc_id: str,
+    timeout_s: float = CONFIG.pinecone_visibility_timeout_s,
+    poll_s: float = CONFIG.pinecone_visibility_poll_s,
+) -> bool:
+    """Poll Pinecone query until upserted records are searchable under session_id + doc_id."""
+    if not chunks or not vectors:
+        return True
+
+    expected_top_k = min(len(chunks), 20)
+    probe_id = chunks[0].point_id
+    deadline = time.monotonic() + timeout_s
+
+    while True:
+        try:
+            res = index.query(
+                namespace=CONFIG.pinecone_namespace,
+                vector=vectors[0],
+                top_k=expected_top_k,
+                filter={
+                    "session_id": {"$eq": session_id},
+                    "doc_id": {"$eq": doc_id},
+                },
+                include_values=False,
+                include_metadata=False,
+            )
+            matches = getattr(res, "matches", None) or []
+            matched_ids = {getattr(m, "id", None) for m in matches}
+            if probe_id in matched_ids and len(matches) >= expected_top_k:
+                return True
+        except PineconeApiException as exc:
+            status = 429 if exc.status_code == 429 else 502
+            raise ProviderError(
+                status_code=status,
+                provider="pinecone",
+                message=f"Pinecone visibility check failed (HTTP {exc.status_code}).",
+            ) from exc
+        except PineconeException as exc:
+            raise ProviderError(
+                status_code=502,
+                provider="pinecone",
+                message="Pinecone visibility check failed.",
+            ) from exc
+        except Exception as exc:
+            raise ProviderError(
+                status_code=502,
+                provider="pinecone",
+                message="Pinecone visibility check failed due to a connection error.",
+            ) from exc
+
+        if time.monotonic() >= deadline:
+            raise ProviderError(
+                status_code=504,
+                provider="pinecone",
+                message=(
+                    f"Records were upserted to Pinecone, but did not become searchable "
+                    f"within {timeout_s:.0f}s. Please retry your query shortly."
+                ),
+            )
+        time.sleep(poll_s)
 
 
 def ingest_document(
@@ -204,9 +296,9 @@ def ingest_document(
     title: str,
     session_id: str,
     cohere_client: cohere.ClientV2 | None = None,
-    qdrant_client: QdrantClient | None = None,
+    pinecone_client: Pinecone | None = None,
 ) -> IngestResult:
-    """Chunk, embed, and upsert a document for the given session."""
+    """Chunk, embed, upsert, and confirm search visibility for a session-scoped document."""
     total_start = time.perf_counter()
 
     chunk_start = time.perf_counter()
@@ -226,10 +318,21 @@ def ingest_document(
     vectors = embed_chunks(co, chunks)
     embed_ms = round((time.perf_counter() - embed_start) * 1000, 2)
 
-    qdrant = qdrant_client or get_qdrant_client()
-    qdrant_start = time.perf_counter()
-    upsert_chunks(qdrant, chunks, vectors)
-    qdrant_ms = round((time.perf_counter() - qdrant_start) * 1000, 2)
+    pc = pinecone_client or get_pinecone_client()
+    pinecone_start = time.perf_counter()
+    index = ensure_index(pc)
+    upsert_chunks(index, chunks, vectors)
+    pinecone_ms = round((time.perf_counter() - pinecone_start) * 1000, 2)
+
+    visibility_start = time.perf_counter()
+    visibility_confirmed = wait_for_visibility(
+        index=index,
+        chunks=chunks,
+        vectors=vectors,
+        session_id=session_id,
+        doc_id=doc_id,
+    )
+    visibility_ms = round((time.perf_counter() - visibility_start) * 1000, 2)
 
     total_ms = round((time.perf_counter() - total_start) * 1000, 2)
     return IngestResult(
@@ -238,10 +341,12 @@ def ingest_document(
         source=chunks[0].source,
         chunk_count=len(chunks),
         token_count=token_count,
+        visibility_confirmed=visibility_confirmed,
         timings={
             "chunk_ms": chunk_ms,
             "embed_ms": embed_ms,
-            "qdrant_ms": qdrant_ms,
+            "pinecone_ms": pinecone_ms,
+            "visibility_ms": visibility_ms,
             "total_ms": total_ms,
         },
     )

@@ -39,7 +39,7 @@ def test_ingest_rejects_oversized_text():
     assert "200,000" in res.json()["detail"]
 
 
-def test_ingest_returns_counts_and_timings(monkeypatch):
+def test_ingest_returns_counts_visibility_and_timings(monkeypatch):
     def fake_ingest_document(text, source, title, session_id):
         return IngestResult(
             doc_id="a" * 64,
@@ -47,7 +47,14 @@ def test_ingest_returns_counts_and_timings(monkeypatch):
             source=source,
             chunk_count=3,
             token_count=1250,
-            timings={"chunk_ms": 1.2, "embed_ms": 120.5, "qdrant_ms": 45.1, "total_ms": 166.8},
+            visibility_confirmed=True,
+            timings={
+                "chunk_ms": 1.2,
+                "embed_ms": 120.5,
+                "pinecone_ms": 45.1,
+                "visibility_ms": 18.0,
+                "total_ms": 184.8,
+            },
         )
 
     monkeypatch.setattr(main_module, "ingest_document", fake_ingest_document)
@@ -60,7 +67,14 @@ def test_ingest_returns_counts_and_timings(monkeypatch):
     assert body["doc_id"] == "a" * 64
     assert body["chunk_count"] == 3
     assert body["token_count"] == 1250
-    assert set(body["timings"].keys()) == {"chunk_ms", "embed_ms", "qdrant_ms", "total_ms"}
+    assert body["visibility_confirmed"] is True
+    assert set(body["timings"].keys()) == {
+        "chunk_ms",
+        "embed_ms",
+        "pinecone_ms",
+        "visibility_ms",
+        "total_ms",
+    }
 
 
 def test_ingest_surfaces_provider_rate_limit(monkeypatch):

@@ -8,14 +8,20 @@ import os
 class PipelineConfig:
     """Fixed pipeline parameters shared across ingestion, retrieval, and generation."""
 
-    # Vector DB (Qdrant Cloud)
-    qdrant_collection: str = "evidence_chunks"
-    vector_distance: str = "cosine"
+    # Vector DB (Pinecone Starter serverless)
+    pinecone_index_name: str = "evidence-chunks"
+    pinecone_namespace: str = "evidence"
+    pinecone_cloud: str = "aws"
+    pinecone_region: str = "us-east-1"
+    vector_metric: str = "cosine"
+    pinecone_index_ready_timeout_s: int = 120
+    pinecone_visibility_timeout_s: float = 20.0
+    pinecone_visibility_poll_s: float = 0.5
 
     # Ingestion limits & batching
     max_input_chars: int = 200_000
     embed_batch_size: int = 96
-    qdrant_upsert_batch_size: int = 64
+    pinecone_upsert_batch_size: int = 64
 
     # Embeddings (Cohere)
     embedding_model: str = "embed-v5.0-pro"
@@ -26,7 +32,7 @@ class PipelineConfig:
     chunk_size_tokens: int = 800
     chunk_overlap_tokens: int = 100
 
-    # Retrieval (Qdrant MMR)
+    # Retrieval (plain-Python MMR over Pinecone candidates)
     mmr_top_k: int = 20
     mmr_candidates_limit: int = 40
     mmr_diversity: float = 0.3
@@ -49,11 +55,16 @@ class PipelineConfig:
 CONFIG = PipelineConfig()
 
 
+def get_pinecone_index_name() -> str:
+    """Return configured Pinecone index name, defaulting to evidence-chunks."""
+    return os.getenv("PINECONE_INDEX_NAME", "").strip() or CONFIG.pinecone_index_name
+
+
 def get_env_status() -> dict[str, bool]:
     """Return boolean presence flags for required server-side secrets without exposing values."""
     return {
-        "qdrant_url": bool(os.getenv("QDRANT_URL")),
-        "qdrant_api_key": bool(os.getenv("QDRANT_API_KEY")),
+        "pinecone_api_key": bool(os.getenv("PINECONE_API_KEY")),
+        "pinecone_index_name": bool(get_pinecone_index_name()),
         "cohere_api_key": bool(os.getenv("COHERE_API_KEY")),
         "groq_api_key": bool(os.getenv("GROQ_API_KEY")),
     }

@@ -15,10 +15,10 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
 try:
-    from .config import CONFIG, get_env_status
+    from .config import CONFIG, get_env_status, get_pinecone_index_name
     from .ingest import ProviderError, ingest_document
 except ImportError:  # When Vercel executes from backend/ with entrypoint main:app
-    from config import CONFIG, get_env_status
+    from config import CONFIG, get_env_status, get_pinecone_index_name
     from ingest import ProviderError, ingest_document
 
 load_dotenv()
@@ -89,7 +89,10 @@ def health_check() -> dict:
         "status": "ok",
         "service": "evidence-desk-api",
         "config": {
-            "collection": CONFIG.qdrant_collection,
+            "index": get_pinecone_index_name(),
+            "namespace": CONFIG.pinecone_namespace,
+            "cloud": CONFIG.pinecone_cloud,
+            "region": CONFIG.pinecone_region,
             "embedding_model": CONFIG.embedding_model,
             "embedding_dimensions": CONFIG.embedding_dimensions,
             "chunk_size_tokens": CONFIG.chunk_size_tokens,
@@ -120,7 +123,7 @@ def _validate_uuid(value: str, field_name: str) -> str:
 
 @app.post("/api/ingest")
 def ingest_endpoint(payload: IngestRequest, request: Request) -> dict:
-    """Chunk, embed, and upsert a document scoped to session_id."""
+    """Chunk, embed, upsert, and confirm search visibility for a session-scoped document."""
     session_id = _validate_uuid(payload.session_id, "session_id")
 
     if not payload.text or not payload.text.strip():
@@ -144,11 +147,12 @@ def ingest_endpoint(payload: IngestRequest, request: Request) -> dict:
 
     request_id = getattr(request.state, "request_id", "unknown")
     logger.info(
-        "request_id=%s stage=ingest doc_id=%s chunk_count=%s token_count=%s timings=%s",
+        "request_id=%s stage=ingest doc_id=%s chunk_count=%s token_count=%s visibility_confirmed=%s timings=%s",
         request_id,
         result.doc_id[:12],
         result.chunk_count,
         result.token_count,
+        result.visibility_confirmed,
         result.timings,
     )
 
@@ -158,6 +162,7 @@ def ingest_endpoint(payload: IngestRequest, request: Request) -> dict:
         "source": result.source,
         "chunk_count": result.chunk_count,
         "token_count": result.token_count,
+        "visibility_confirmed": result.visibility_confirmed,
         "timings": result.timings,
         "request_id": request_id,
     }

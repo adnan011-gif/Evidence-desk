@@ -59,8 +59,10 @@ export default function App() {
         {health?.config && (
           <div className="meta-grid">
             <div className="meta-item">
-              <span className="meta-label">Collection</span>
-              <code>{health.config.collection}</code>
+              <span className="meta-label">Pinecone Index</span>
+              <code>
+                {health.config.index} ({health.config.namespace})
+              </code>
             </div>
             <div className="meta-item">
               <span className="meta-label">Embedding</span>
