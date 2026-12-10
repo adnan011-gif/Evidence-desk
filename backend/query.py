@@ -16,11 +16,23 @@ from pinecone.exceptions import PineconeApiException, PineconeException
 try:
     from .chunker import count_tokens
     from .config import CONFIG, get_pinecone_index_name
-    from .ingest import ProviderError, _require_env, get_cohere_client, get_pinecone_client
+    from .ingest import (
+        ProviderError,
+        _require_env,
+        get_cohere_client,
+        get_pinecone_index,
+        invalidate_pinecone_index_cache,
+    )
 except ImportError:
     from chunker import count_tokens
     from config import CONFIG, get_pinecone_index_name
-    from ingest import ProviderError, _require_env, get_cohere_client, get_pinecone_client
+    from ingest import (
+        ProviderError,
+        _require_env,
+        get_cohere_client,
+        get_pinecone_index,
+        invalidate_pinecone_index_cache,
+    )
 
 
 NO_ANSWER_MESSAGE = (
@@ -198,9 +210,17 @@ def validate_and_renumber_citations(
     return cleaned, cited_sources
 
 
+_GEMINI_CLIENT_CACHE: dict[str, genai.Client] = {}
+
+
 def get_gemini_client() -> genai.Client:
-    """Create a Google GenAI client using the server-side API key."""
-    return genai.Client(api_key=_require_env("GEMINI_API_KEY"))
+    """Return a cached Google GenAI client for the configured API key."""
+    api_key = _require_env("GEMINI_API_KEY")
+    client = _GEMINI_CLIENT_CACHE.get(api_key)
+    if client is None:
+        client = genai.Client(api_key=api_key)
+        _GEMINI_CLIENT_CACHE[api_key] = client
+    return client
 
 
 def _embed_query(co: cohere.ClientV2, question: str) -> tuple[list[float], int]:
@@ -254,12 +274,9 @@ def _fetch_pinecone_candidates(
 ) -> list[CandidateChunk]:
     index_name = get_pinecone_index_name()
     try:
-        if not pc.indexes.exists(index_name):
+        index = get_pinecone_index(pc=pc, index_name=index_name, create_if_missing=False)
+        if index is None:
             return []
-        desc = pc.indexes.describe(index_name)
-        if not (desc.status and desc.status.ready and desc.host):
-            return []
-        index = pc.index(name=index_name, host=desc.host)
         res = index.query(
             namespace=CONFIG.pinecone_namespace,
             vector=query_vector,
@@ -268,7 +285,11 @@ def _fetch_pinecone_candidates(
             include_values=True,
             include_metadata=True,
         )
+    except ProviderError:
+        raise
     except PineconeApiException as exc:
+        if exc.status_code == 404:
+            invalidate_pinecone_index_cache(index_name)
         status = 429 if exc.status_code == 429 else 502
         raise ProviderError(
             status_code=status,
@@ -554,14 +575,13 @@ def query_documents(
     clean_question = question.strip()
 
     co = cohere_client or get_cohere_client()
-    pc = pinecone_client or get_pinecone_client()
 
     embed_start = time.perf_counter()
     query_vector, embed_tokens = _embed_query(co, clean_question)
     embed_ms = round((time.perf_counter() - embed_start) * 1000, 2)
 
     pinecone_start = time.perf_counter()
-    raw_candidates = _fetch_pinecone_candidates(pc, query_vector, session_id)
+    raw_candidates = _fetch_pinecone_candidates(pinecone_client, query_vector, session_id)
     pinecone_ms = round((time.perf_counter() - pinecone_start) * 1000, 2)
 
     if not raw_candidates:

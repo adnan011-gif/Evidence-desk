@@ -7,7 +7,13 @@ from cohere.core.api_error import ApiError as CohereApiError
 from pinecone.exceptions import PineconeApiException
 
 from backend.config import CONFIG
-from backend.ingest import ProviderError, ingest_document, wait_for_visibility
+from backend.ingest import (
+    ProviderError,
+    get_pinecone_index,
+    ingest_document,
+    invalidate_pinecone_index_cache,
+    wait_for_visibility,
+)
 
 
 SESSION_A = "11111111-1111-4111-8111-111111111111"
@@ -264,3 +270,23 @@ def test_ingest_maps_cohere_and_pinecone_rate_limits_to_429():
         )
     assert pc_exc.value.status_code == 429
     assert pc_exc.value.provider == "pinecone"
+
+
+def test_get_pinecone_index_reuses_warm_handle(monkeypatch):
+    invalidate_pinecone_index_cache()
+    pc_stub = FakePineconeClient(initially_exists=True)
+    monkeypatch.setenv("PINECONE_API_KEY", "test-key-warm-cache")
+    monkeypatch.setattr("backend.ingest.get_pinecone_client", lambda: pc_stub)
+
+    idx1 = get_pinecone_index(create_if_missing=False)
+    idx2 = get_pinecone_index(create_if_missing=False)
+
+    assert idx1 is idx2
+    assert pc_stub.indexes.describe_calls == 1
+    assert len(pc_stub.index_calls) == 1
+
+    invalidate_pinecone_index_cache()
+    idx3 = get_pinecone_index(create_if_missing=False)
+    assert idx3 is pc_stub.fake_index
+    assert pc_stub.indexes.describe_calls == 2
+    invalidate_pinecone_index_cache()

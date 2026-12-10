@@ -51,14 +51,76 @@ def _require_env(name: str) -> str:
     return value
 
 
+# Warm-instance SDK client and index handle caches (never stores user data).
+_COHERE_CLIENT_CACHE: dict[str, cohere.ClientV2] = {}
+_PINECONE_CLIENT_CACHE: dict[str, Pinecone] = {}
+_PINECONE_INDEX_CACHE: dict[tuple[str, str], object] = {}
+
+
 def get_cohere_client() -> cohere.ClientV2:
-    """Create a Cohere v2 client using the server-side API key."""
-    return cohere.ClientV2(api_key=_require_env("COHERE_API_KEY"))
+    """Return a cached Cohere v2 client for the configured API key."""
+    api_key = _require_env("COHERE_API_KEY")
+    client = _COHERE_CLIENT_CACHE.get(api_key)
+    if client is None:
+        client = cohere.ClientV2(api_key=api_key)
+        _COHERE_CLIENT_CACHE[api_key] = client
+    return client
 
 
 def get_pinecone_client() -> Pinecone:
-    """Create a Pinecone client using the server-side API key."""
-    return Pinecone(api_key=_require_env("PINECONE_API_KEY"))
+    """Return a cached Pinecone client for the configured API key."""
+    api_key = _require_env("PINECONE_API_KEY")
+    client = _PINECONE_CLIENT_CACHE.get(api_key)
+    if client is None:
+        client = Pinecone(api_key=api_key)
+        _PINECONE_CLIENT_CACHE[api_key] = client
+    return client
+
+
+def invalidate_pinecone_index_cache(index_name: str | None = None) -> None:
+    """Drop cached Pinecone Index handles (e.g., if an index was deleted externally)."""
+    target_name = index_name or get_pinecone_index_name()
+    for key in [k for k in _PINECONE_INDEX_CACHE if k[1] == target_name]:
+        _PINECONE_INDEX_CACHE.pop(key, None)
+
+
+def get_pinecone_index(
+    pc: Pinecone | None = None,
+    index_name: str | None = None,
+    create_if_missing: bool = False,
+):
+    """Return a warm-cached Pinecone Index handle, avoiding per-request describe lookups."""
+    target_name = index_name or get_pinecone_index_name()
+    if pc is not None:
+        if create_if_missing:
+            return ensure_index(pc, target_name)
+        if not pc.indexes.exists(target_name):
+            return None
+        desc = pc.indexes.describe(target_name)
+        if not (desc.status and desc.status.ready and desc.host):
+            return None
+        return pc.index(name=target_name, host=desc.host)
+
+    api_key = _require_env("PINECONE_API_KEY")
+    cache_key = (api_key, target_name)
+    cached = _PINECONE_INDEX_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    client = get_pinecone_client()
+    if create_if_missing:
+        index = ensure_index(client, target_name)
+        _PINECONE_INDEX_CACHE[cache_key] = index
+        return index
+
+    if not client.indexes.exists(target_name):
+        return None
+    desc = client.indexes.describe(target_name)
+    if not (desc.status and desc.status.ready and desc.host):
+        return None
+    index = client.index(name=target_name, host=desc.host)
+    _PINECONE_INDEX_CACHE[cache_key] = index
+    return index
 
 
 def ensure_index(pc: Pinecone, index_name: str | None = None):
@@ -318,9 +380,8 @@ def ingest_document(
     vectors = embed_chunks(co, chunks)
     embed_ms = round((time.perf_counter() - embed_start) * 1000, 2)
 
-    pc = pinecone_client or get_pinecone_client()
     pinecone_start = time.perf_counter()
-    index = ensure_index(pc)
+    index = get_pinecone_index(pc=pinecone_client, create_if_missing=True)
     upsert_chunks(index, chunks, vectors)
     pinecone_ms = round((time.perf_counter() - pinecone_start) * 1000, 2)
 
