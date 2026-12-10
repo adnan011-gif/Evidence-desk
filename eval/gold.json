@@ -1,0 +1,62 @@
+{
+  "document_path": "eval/sample_policy.md",
+  "document_title": "Operational Evidence & Records Governance Policy (NC-402)",
+  "cases": [
+    {
+      "id": "q1_crypto_rotation",
+      "answerable": true,
+      "question": "How often must customer-managed encryption keys protecting client contracts and settlement packets be rotated, and what cipher is required?",
+      "expected_position": 2,
+      "expected_section": "2. Information Classification Tiers and Cryptographic Controls",
+      "gold_facts": "AES-256-GCM at rest under customer-managed keys rotated every 90 calendar days (TLS 1.3 in transit)."
+    },
+    {
+      "id": "q2_municipal_exception",
+      "answerable": true,
+      "question": "Under what dollar cap and variance conditions can recurring payments to state or city tax agencies skip manual Senior Compliance Analyst sign-off?",
+      "expected_position": 5,
+      "expected_section": "5. Automated Decisioning, Grounding, and Human Review Thresholds",
+      "gold_facts": "Up to $100,000 if matching a whitelisted treasury template and varying by less than 2.5% from the prior 12-month rolling average, included in the weekly post-settlement reconciliation ledger."
+    },
+    {
+      "id": "q3_vendor_deficiency",
+      "answerable": true,
+      "question": "How many days does a service provider get to fix a serious security gap before Meridian cuts off traffic, and who can approve fourth-party tools for Tier 4 data?",
+      "expected_position": 6,
+      "expected_section": "6. Third-Party Vendor Onboarding and Subprocessor Audits",
+      "gold_facts": "30-calendar-day remediation notice before immediate traffic suspension; Chair of the Board Risk Committee can grant a 6-month transitional waiver with single-tenant VPC isolation."
+    },
+    {
+      "id": "q4_breach_reporting",
+      "answerable": true,
+      "question": "After a confirmed major security breach, how quickly must Meridian inform government authorities versus impacted institutional clients?",
+      "expected_position": 7,
+      "expected_section": "7. Security Incident Response and Regulatory Notification",
+      "gold_facts": "General Counsel files preliminary regulatory notice within 72 hours; impacted institutional clients receive written notice within 5 business days."
+    },
+    {
+      "id": "q5_exam_lockout",
+      "answerable": true,
+      "question": "What happens to an employee's system access after failing the annual compliance test multiple times, and whose sign-off is required to restore it?",
+      "expected_position": 11,
+      "expected_section": "11. Role-Based Training, Certification, and Disciplinary Escalation",
+      "gold_facts": "After 3 consecutive exam failures (or missing the 7-day grace period), Identity Governance suspends production access; reinstatement requires a live remedial workshop plus joint written sign-off from the Department Manager and Compliance Director."
+    },
+    {
+      "id": "u1_insurance_coverage",
+      "answerable": false,
+      "question": "What minimum cyber liability insurance coverage limit in dollars must Meridian carry under Policy NC-402?",
+      "expected_position": null,
+      "expected_section": null,
+      "gold_facts": "Unanswerable: cyber liability insurance coverage is never mentioned in the policy."
+    },
+    {
+      "id": "u2_whistleblower_hotline",
+      "answerable": false,
+      "question": "Which external ethics hotline vendor or toll-free phone number should staff use to submit anonymous whistleblower complaints?",
+      "expected_position": null,
+      "expected_section": null,
+      "gold_facts": "Unanswerable: Section 2 mentions whistleblower submissions as Tier 4 data and Section 7 mentions an internal SOC hotline for security events, never an external whistleblower hotline vendor or phone number."
+    }
+  ]
+}
