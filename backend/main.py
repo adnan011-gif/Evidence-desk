@@ -104,8 +104,9 @@ def health_check() -> dict:
             "rerank_top_n": CONFIG.rerank_top_n,
             "min_score": CONFIG.min_score,
             "llm_model": CONFIG.llm_model,
+            "llm_thinking_level": CONFIG.llm_thinking_level,
             "max_answer_tokens": CONFIG.max_answer_tokens,
-            "max_completion_tokens": CONFIG.max_completion_tokens,
+            "max_output_tokens": CONFIG.max_output_tokens,
         },
         "env_configured": get_env_status(),
     }

@@ -43,13 +43,13 @@ class PipelineConfig:
     # Initial threshold for the no-answer gate; calibrated during evaluation.
     min_score: float = 0.25
 
-    # Generation (Groq)
-    llm_model: str = "openai/gpt-oss-120b"
-    llm_reasoning_effort: str = "low"
-    llm_include_reasoning: bool = False
+    # Generation (Google Gemini via google-genai)
+    llm_model: str = "gemini-3.5-flash-lite"
+    llm_thinking_level: str = "LOW"
+    llm_include_thoughts: bool = False
     max_answer_tokens: int = 800
-    # Includes internal reasoning tokens plus visible answer tokens.
-    max_completion_tokens: int = 1500
+    # Includes internal thinking tokens plus visible candidate tokens.
+    max_output_tokens: int = 1500
 
 
 CONFIG = PipelineConfig()
@@ -66,5 +66,5 @@ def get_env_status() -> dict[str, bool]:
         "pinecone_api_key": bool(os.getenv("PINECONE_API_KEY")),
         "pinecone_index_name": bool(get_pinecone_index_name()),
         "cohere_api_key": bool(os.getenv("COHERE_API_KEY")),
-        "groq_api_key": bool(os.getenv("GROQ_API_KEY")),
+        "gemini_api_key": bool(os.getenv("GEMINI_API_KEY")),
     }

@@ -25,7 +25,7 @@ Traceable RAG application for grounded question answering with inline citations 
 
 ```bash
 cp .env.example .env
-# Fill in PINECONE_API_KEY, PINECONE_INDEX_NAME, COHERE_API_KEY, GROQ_API_KEY
+# Fill in PINECONE_API_KEY, PINECONE_INDEX_NAME, COHERE_API_KEY, GEMINI_API_KEY
 
 python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
