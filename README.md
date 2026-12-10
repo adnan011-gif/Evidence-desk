@@ -2,8 +2,8 @@
 
 Traceable retrieval-augmented generation (RAG) application for grounded document question answering. Every factual answer includes inline citations (`[1]`, `[2]`) mapped directly to retrieved source snippets, and unsupported questions trigger an explicit refusal rather than a guess.
 
-- **Live URL:** `<LIVE_VERCEL_URL_ADDED_IN_STEP_6>`
-- **Resume:** `<YOUR_RESUME_LINK>`
+- **Live URL:** https://evidence-desk-orpin.vercel.app
+- **Resume:** https://drive.google.com/file/d/1jWfshJBO7Oz0p6X5AbredwJx89N6aAVv/view?usp=drive_link
 
 ---
 
